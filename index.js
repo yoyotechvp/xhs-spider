@@ -31,11 +31,20 @@ function ensureDirectoryExists(dir) {
 // 解析小红书短链接
 async function resolveXhsShortLink(shortUrl) {
   try {
+    // 允许自动重定向，最多3次
     const response = await axios.get(shortUrl, {
-      maxRedirects: 0,
-      validateStatus: (status) => status >= 200 && status < 400
+      maxRedirects: 3,
+      validateStatus: (status) => status >= 200 && status < 400,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+        'Connection': 'keep-alive'
+      }
     });
-    return response.config.url;
+    
+    // 返回最终的 URL
+    return response.request.res.responseUrl || response.config.url;
   } catch (error) {
     if (error.response && error.response.headers.location) {
       return error.response.headers.location;
@@ -44,30 +53,176 @@ async function resolveXhsShortLink(shortUrl) {
   }
 }
 
+// 生成随机延迟
+function randomDelay(min, max) {
+  return new Promise(resolve => setTimeout(resolve, Math.floor(Math.random() * (max - min + 1)) + min));
+}
+
 // 抓取小红书笔记中的图片
 async function scrapeXhsImages(url) {
   try {
     console.log('解析后的 URL:', url);
     
+    // 尝试使用 Puppeteer 模拟浏览器行为
+    try {
+      const browser = await puppeteer.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+      });
+      const page = await browser.newPage();
+      
+      // 设置用户代理
+      await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36');
+      
+      // 导航到页面
+      await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 });
+      
+      // 等待页面加载完成
+      await page.waitForTimeout(3000);
+      
+      // 提取图片链接
+      const images = await page.evaluate(() => {
+        const imgElements = document.querySelectorAll('img');
+        return Array.from(imgElements).map(img => img.src).filter(src => src && !src.includes('base64'));
+      });
+      
+      console.log('使用 Puppeteer 找到图片:', images);
+      
+      await browser.close();
+      
+      if (images.length > 0) {
+        return images;
+      }
+    } catch (puppeteerError) {
+      console.error('Puppeteer 失败:', puppeteerError);
+    }
+    
+    // 如果 Puppeteer 失败，使用 axios 作为备选方案
+    console.log('尝试使用 axios 作为备选方案');
+    
+    // 添加随机延迟
+    await randomDelay(1000, 3000);
+    
+    // 生成随机的 Accept-Language 值
+    const acceptLanguages = [
+      'zh-CN,zh;q=0.9,en;q=0.8',
+      'zh-CN,zh;q=0.9',
+      'en-US,en;q=0.9,zh-CN;q=0.8'
+    ];
+    const randomAcceptLanguage = acceptLanguages[Math.floor(Math.random() * acceptLanguages.length)];
+    
     const response = await axios.get(url, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-      }
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': randomAcceptLanguage,
+        'Accept-Encoding': 'gzip, deflate, br',
+        'Connection': 'keep-alive',
+        'Upgrade-Insecure-Requests': '1',
+        'Cache-Control': 'max-age=0',
+        'Referer': 'https://www.xiaohongshu.com/',
+        'DNT': '1',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-User': '?1'
+      },
+      timeout: 10000,
+      withCredentials: true
     });
     
     console.log('页面状态码:', response.status);
     
     const $ = cheerio.load(response.data);
     
-    // 提取所有图片链接（不仅仅是特定域名的）
+    // 提取所有图片链接
     const images = [];
-    $('img').each((index, element) => {
-      const src = $(element).attr('src');
-      if (src) {
-        images.push(src);
-        console.log('找到图片:', src);
+    
+    // 尝试多种选择器获取图片
+    const selectors = [
+      'img[src^="https://"]',
+      'img[src^="http://"]',
+      'img'
+    ];
+    
+    for (const selector of selectors) {
+      const elements = $(selector);
+      console.log(`选择器 ${selector} 找到 ${elements.length} 个元素`);
+      
+      elements.each((index, element) => {
+        const src = $(element).attr('src');
+        if (src && !src.includes('base64') && !images.includes(src)) {
+          images.push(src);
+          console.log('找到图片:', src);
+        }
+      });
+    }
+    
+    // 尝试从页面中提取所有可能的图片链接
+    if (images.length === 0) {
+      console.log('尝试从页面中提取所有可能的图片链接');
+      
+      // 提取页面的所有内容
+      const pageContent = response.data;
+      
+      // 尝试匹配各种格式的图片 URL
+      const imagePatterns = [
+        // 标准图片 URL
+        /https:\/\/[^"\'\s]+\.(jpg|jpeg|png|gif|webp)/gi,
+        // 可能被编码的图片 URL
+        /https:\/\/[^"\'\s]+/gi,
+        // 可能在 JavaScript 对象中的图片 URL
+        /"(https:\/\/[^"\']+\.(jpg|jpeg|png|gif|webp))"/gi,
+        /'(https:\/\/[^'\']+\.(jpg|jpeg|png|gif|webp))'/gi,
+        // 可能在数组中的图片 URL
+        /\[("|')(https:\/\/[^"\']+\.(jpg|jpeg|png|gif|webp))("|')\]/gi
+      ];
+      
+      for (const pattern of imagePatterns) {
+        let match;
+        while ((match = pattern.exec(pageContent)) !== null) {
+          // 提取匹配到的 URL
+          let imageUrl = match[0];
+          
+          // 清理 URL，去除引号和其他特殊字符
+          imageUrl = imageUrl.replace(/["'\[\]]/g, '');
+          
+          // 检查是否是有效的图片 URL
+          if (
+            imageUrl && 
+            !imageUrl.includes('base64') && 
+            !images.includes(imageUrl) &&
+            (imageUrl.endsWith('.jpg') || 
+             imageUrl.endsWith('.jpeg') || 
+             imageUrl.endsWith('.png') || 
+             imageUrl.endsWith('.gif') || 
+             imageUrl.endsWith('.webp'))
+          ) {
+            images.push(imageUrl);
+            console.log('找到图片:', imageUrl);
+          }
+        }
       }
-    });
+      
+      // 尝试从页面中提取可能的图片数据
+      console.log('尝试从页面中提取可能的图片数据');
+      
+      // 查找包含图片数据的脚本标签
+      $('script').each((index, element) => {
+        const scriptText = $(element).text();
+        
+        // 尝试匹配图片 URL
+        const imagePattern = /https:\/\/[^"\'\s]+\.(jpg|jpeg|png|gif|webp)/gi;
+        let match;
+        while ((match = imagePattern.exec(scriptText)) !== null) {
+          const imageUrl = match[0];
+          if (!imageUrl.includes('base64') && !images.includes(imageUrl)) {
+            images.push(imageUrl);
+            console.log('从脚本中找到图片:', imageUrl);
+          }
+        }
+      });
+    }
     
     return images;
   } catch (error) {
