@@ -199,6 +199,22 @@ app.get('/', (req, res) => {
           border: 1px solid #ddd;
           border-radius: 4px;
         }
+        .images-container {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-top: 10px;
+        }
+        .image-item {
+          flex: 1 1 calc(33.333% - 10px);
+          max-width: calc(33.333% - 10px);
+        }
+        .image-item img {
+          width: 100%;
+          height: auto;
+          border-radius: 4px;
+          box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
         .loading {
           display: inline-block;
           width: 20px;
@@ -252,7 +268,12 @@ app.get('/', (req, res) => {
             const data = await response.json();
             
             if (data.success) {
-              resultDiv.innerHTML = "<h3>下载成功！</h3><p>找到 " + data.imageCount + " 张图片</p><a href=\"" + data.downloadUrl + "\" target=\"_blank\">点击下载 ZIP 文件</a>";
+              let imagesHtml = "<h3>下载成功！</h3><p>找到 " + data.imageCount + " 张图片</p><div class='images-container'>";
+              data.images.forEach((image, index) => {
+                imagesHtml += "<div class='image-item'><img src='" + image + "' alt='Image " + (index + 1) + "' style='max-width: 100%; margin: 10px 0;'></div>";
+              });
+              imagesHtml += "</div>";
+              resultDiv.innerHTML = imagesHtml;
             } else {
               resultDiv.innerHTML = "<h3>错误：</h3><p>" + data.error + "</p>";
             }
@@ -288,22 +309,10 @@ app.post('/api/download', async (req, res) => {
       return res.json({ success: false, error: '未找到图片' });
     }
     
-    // 下载图片
-    const downloadedFiles = await downloadImages(images);
-    
-    // 打包为 ZIP
-    const zipFilePath = await createZipFile(downloadedFiles);
-    
-    // 生成下载链接
-    const downloadUrl = `/download/${path.basename(zipFilePath)}`;
-    
-    // 清理临时文件（保留 ZIP 文件供下载）
-    cleanTempFiles(downloadedFiles);
-    
     res.json({
       success: true,
       imageCount: images.length,
-      downloadUrl
+      images: images
     });
   } catch (error) {
     console.error('API 错误:', error);
