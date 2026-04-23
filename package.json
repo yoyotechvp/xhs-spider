@@ -1,0 +1,28 @@
+{
+  "name": "xhs-spider",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoyotechvp/xhs-spider.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/yoyotechvp/xhs-spider/issues"
+  },
+  "homepage": "https://github.com/yoyotechvp/xhs-spider#readme",
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "axios": "^1.15.2",
+    "cheerio": "^1.2.0",
+    "express": "^5.2.1",
+    "puppeteer": "^24.42.0"
+  }
+}
